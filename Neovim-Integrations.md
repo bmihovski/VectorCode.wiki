@@ -1,0 +1,201 @@
+This page documents how VectorCode may be used with some other Neovim plugins.
+The integrations are implemented under
+[`lua/vectorcode/integrations`](https://github.com/Davidyz/VectorCode/tree/main/lua/vectorcode/integrations).
+If you want to customise how vectorcode works with other plugin or try to use it
+with a plugin that is not yet supported, feel free to take a look at the code.
+
+<!-- mtoc-start -->
+
+- [milanglacier/minuet-ai.nvim](#milanglacierminuet-ainvim)
+- [olimorris/codecompanion.nvim](#olimorriscodecompanionnvim)
+  - [Slash Command](#slash-command)
+  - [Tool](#tool)
+- [nvim-lualine/lualine.nvim](#nvim-lualinelualinenvim)
+- [CopilotC-Nvim/CopilotChat.nvim](#copilotc-nvimcopilotchatnvim)
+  - [Setup](#setup)
+    - [Configuration Options](#configuration-options)
+      - [Usage Tips](#usage-tips)
+      - [Performance Optimization](#performance-optimization)
+      - [Using with Sticky Prompts](#using-with-sticky-prompts)
+
+<!-- mtoc-end -->
+
+# [milanglacier/minuet-ai.nvim](https://github.com/milanglacier/minuet-ai.nvim)
+
+See
+[minuet-ai documentation](https://github.com/milanglacier/minuet-ai.nvim/blob/main/recipes.md#integration-with-vectorcode)
+and
+[Prompt Gallery](https://github.com/Davidyz/VectorCode/wiki/Prompt-Gallery) for
+instructions to modify the prompts to use VectorCode context for completion.
+
+# [olimorris/codecompanion.nvim](https://github.com/olimorris/codecompanion.nvim)
+
+## [Slash Command](https://codecompanion.olimorris.dev/usage/chat-buffer/slash-commands.html#using-slash-commands)
+
+The slash command adds the retrieval results in the
+[async cache](https://github.com/Davidyz/VectorCode/blob/main/docs/neovim.md#cached-asynchronous-api)
+to the prompt. This works for a buffer that has been
+[registered](https://github.com/Davidyz/VectorCode/blob/main/docs/neovim.md#quick-start),
+and provides the LLM with knowledges related to the current file.
+
+```lua
+opts =
+  {
+    -- your other codecompanion configs
+    strategies = {
+      chat = {
+        adapter = "your adapter",
+        slash_commands = {
+          -- add the vectorcode command here.
+          codebase = require("vectorcode.integrations").codecompanion.chat.make_slash_command(),
+        },
+      },
+    },
+  }
+```
+
+You can pass
+[`component_cb`](https://github.com/Davidyz/VectorCode/blob/main/docs/neovim.md#make_prompt_componentbufnr-component_cb)
+to the `make_slash_command` function to customise how the retrieval results are
+organised in the prompt.
+
+## [Tool](https://codecompanion.olimorris.dev/usage/chat-buffer/agents.html#how-tools-work)
+
+The tool gives the LLM ability to "ask for what it needs". The LLM will be
+generating a search query. Compared to the [slash command](#slash-command), the tool
+makes it possible for the LLM to find out about _what you didn't know will be
+useful_.
+
+```lua
+opts =
+  {
+    -- your other codecompanion configs
+    strategies = {
+      chat = {
+        adapter = "your adapter",
+        tools = {
+          vectorcode = {
+            description = "Run VectorCode to retrieve the project context.",
+            callback = require("vectorcode.integrations").codecompanion.chat.make_tool(),
+          }
+        },
+      },
+    },
+  }
+```
+
+After this, you can use `@vectorcode` command in the chat buffer, so that the
+LLM will query the codebase using keywords that it feels appropriate. The
+command runs async and may take some time (depending on the size of your indexed
+codebase and the performance of your machine), but there's a `Tool processing ...`
+virtual text indicator which disappears when the retrieval is complete.
+
+The `make_tool` function optionally accepts a table with the following keys to
+configure the tool:
+
+- `max_num`: integer, the maximum number of files to retrieve. Default: `-1`
+  (unlimited). When set to a positive integer, any excessive documents will be
+  discarded. This is useful if you want to avoid saturating the context window of
+  your LLM;
+- `default_num`: integer, the default number of files to retrieve. Default:
+  `10`. The system prompt will ask the LLM to retrieve `default_num` files by
+  default. You can of course ask it to retrieve more or less than this in the
+  chat buffer, but remember that this does not supersede `max_num`;
+- `include_stderr`: boolean, when set to `false`, the `stderr` content will not
+  be sent to the LLM. This helps to suppress warnings from the embedding engine
+  (if any), and potentially saves context window. Default: `false`.
+
+> [!NOTE]
+> The provided snippet for codecompanion tool is intended for codecompanion v13+.
+> For users using older versions, the same `vectorcode` table works but it need
+> to be placed at `opts.strategies.chat.agents.tools.vectorcode`.
+
+# [nvim-lualine/lualine.nvim](https://github.com/nvim-lualine/lualine.nvim)
+
+A `lualine` component that shows the status of the async job and the number of
+cached retrieval results.
+
+```lua
+tabline = {
+  lualine_y = {
+    require("vectorcode.integrations").lualine(opts)
+  }
+}
+```
+
+`opts` is a table with the following configuration option:
+
+- `show_job_count`: boolean, whether to show the number of running jobs for the
+  buffer. Default: `false`.
+
+# [CopilotC-Nvim/CopilotChat.nvim](https://github.com/CopilotC-Nvim/CopilotChat.nvim)
+
+[CopilotC-Nvim/CopilotChat.nvim](https://github.com/CopilotC-Nvim/CopilotChat.nvim) is a Neovim plugin that provides an interface to GitHub Copilot Chat. VectorCode integration enriches the conversations by providing relevant repository context.
+
+#### Setup
+
+VectorCode offers a dedicated integration with CopilotChat.nvim that provides contextual information about your codebase to enhance Copilot's responses. Add this to your CopilotChat configuration:
+
+```lua
+local vectorcode_ctx = require('vectorcode.integrations.copilotchat').make_context_provider({
+  prompt_header = "Here are relevant files from the repository:", -- Customize header text
+  prompt_footer = "\nConsider this context when answering:", -- Customize footer text
+  skip_empty = true, -- Skip adding context when no files are retrieved
+})
+
+require('CopilotChat').setup({
+  -- Your other CopilotChat options...
+
+  contexts = {
+    -- Add the VectorCode context provider
+    vectorcode = vectorcode_ctx,
+  },
+
+  -- Enable VectorCode context in your prompts
+  prompts = {
+    Explain = {
+      prompt = "Explain the following code in detail:\n$input",
+      context = {"selection", "vectorcode"}, -- Add vectorcode to the context
+    },
+    -- Other prompts...
+  }
+})
+```
+
+#### Configuration Options
+
+The `make_context_provider` function accepts these options:
+
+- `prompt_header`: Text that appears before the code context (default: "The following are relevant files from the repository. Use them as extra context for helping with code completion and understanding:")
+- `prompt_footer`: Text that appears after the code context (default: "\nExplain and provide a strategy with examples about: \n")
+- `skip_empty`: Whether to skip adding context when no files are retrieved (default: true)
+- `format_file`: A function that formats each retrieved file (takes a file result object and returns formatted string)
+
+#### Usage Tips
+
+1. Register your buffers with VectorCode (`:VectorCode register`) to enable context fetching
+2. Create different prompt templates with or without VectorCode context depending on your needs
+3. For large codebases, consider adjusting the number of retrieved documents using `n_query` when registering buffers
+
+#### Performance Optimization
+
+The integration includes caching to avoid sending duplicate context to the LLM, which helps reduce token usage when asking multiple questions about the same codebase.
+
+#### Using with Sticky Prompts
+
+You can configure VectorCode to be part of your sticky prompts, ensuring every conversation includes relevant codebase context automatically:
+
+```lua
+require('CopilotChat').setup({
+  -- Your other CopilotChat options...
+
+  sticky = {
+    "Using the model $claude-3.7-sonnet-thought",
+    "#vectorcode", -- Automatically includes repository context in every conversation
+  },
+})
+```
+
+This configuration will include both the model specification and repository context in every conversation with CopilotChat.
+
+---
